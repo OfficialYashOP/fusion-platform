@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Traffic Congestion Prediction — FusionCore</title>
+    <meta name="description" content="Hybrid Predictive Traffic Intelligence Model fusing CCTV computer vision with Google Maps API for real-time congestion forecasting." />
+    <link rel="stylesheet" href="/css/styles.css" />
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"></script>
+    <style>
+        .map-wrap { margin-top: 60px; height: calc(100vh - 60px - 260px); }
+        .map-wrap #map { height: 100%; width: 100%; }
+        .map-wrap.panel-collapsed { height: calc(100vh - 60px); }
+
+        /* Layer toggle */
+        .layer-controls {
+            position: fixed; top: 68px; left: 12px; z-index: 600;
+            display: flex; gap: 0.4rem; flex-wrap: wrap;
+        }
+        .layer-btn {
+            padding: 0.35rem 0.85rem; border-radius: 999px;
+            font-size: 0.72rem; font-weight: 600; cursor: pointer;
+            border: 1px solid var(--border-glass); background: rgba(6,11,24,0.85);
+            color: var(--text-secondary); backdrop-filter: blur(12px);
+            transition: all 0.25s;
+        }
+        .layer-btn.active { border-color: var(--accent-amber); color: var(--accent-amber); background: rgba(255,190,11,0.1); }
+        .layer-btn:hover { border-color: var(--accent-amber); }
+
+        /* YOLO Detection Modal */
+        .yolo-modal { position: relative; }
+        .yolo-result {
+            background: var(--bg-tertiary); border-radius: var(--radius-sm);
+            padding: 1rem; margin-top: 1rem;
+        }
+        .yolo-bar {
+            display: flex; align-items: center; gap: 0.75rem;
+            margin-bottom: 0.5rem;
+        }
+        .yolo-bar-label { flex: 0 0 110px; font-size: 0.78rem; color: var(--text-secondary); }
+        .yolo-bar-track {
+            flex: 1; height: 8px; background: var(--bg-card);
+            border-radius: 4px; overflow: hidden;
+        }
+        .yolo-bar-fill {
+            height: 100%; border-radius: 4px;
+            transition: width 0.8s var(--ease-out);
+        }
+        .yolo-bar-val { flex: 0 0 40px; text-align: right; font-family: 'JetBrains Mono', monospace; font-size: 0.8rem; font-weight: 700; }
+
+        /* Bottom panel tab toggles */
+        .panel-tabs {
+            display: flex; gap: 0.5rem;
+        }
+        .panel-tab {
+            padding: 0.3rem 0.85rem; border-radius: 999px;
+            font-size: 0.7rem; font-weight: 600; cursor: pointer;
+            background: var(--bg-tertiary); color: var(--text-secondary);
+            border: 1px solid transparent; transition: all 0.25s;
+        }
+        .panel-tab.active { color: var(--accent-cyan); border-color: rgba(0,229,255,0.25); background: rgba(0,229,255,0.08); }
+
+        .panel-section { display: none; }
+        .panel-section.active { display: flex; }
+    </style>
+</head>
+<body>
+    <div class="bg-grid"></div>
+
+    <!-- Navbar -->
+    <nav class="navbar">
+        <a href="/" class="brand">
+            <div class="icon">⬡</div>
+            <span>FUSION<span style="color:var(--accent-cyan);">CORE</span></span>
+        </a>
+        <div class="nav-links">
+            <a href="/">Home</a>
+            <a href="/dashboard">Intelligence</a>
+            <a href="/traffic" class="active">Traffic</a>
+        </div>
+    </nav>
+
+    <!-- Floating Stats Bar -->
+    <div class="stats-bar" id="statsBar">
+        <div class="stat-mini">
+            <div class="stat-mini-val" id="statCameras" style="color:var(--accent-cyan);">--</div>
+            <div class="stat-mini-label">Cameras</div>
+        </div>
+        <div class="stat-mini">
+            <div class="stat-mini-val" id="statOnline" style="color:var(--accent-green);">--</div>
+            <div class="stat-mini-label">Online</div>
+        </div>
+        <div class="stat-mini">
+            <div class="stat-mini-val" id="statCongested" style="color:var(--accent-orange);">--</div>
+            <div class="stat-mini-label">Congested</div>
+        </div>
+        <div class="stat-mini">
+            <div class="stat-mini-val" id="statAnomalies" style="color:var(--accent-red);">--</div>
+            <div class="stat-mini-label">Anomalies</div>
+        </div>
+        <div class="stat-mini">
+            <div class="stat-mini-val" id="statAvgSpeed" style="color:var(--accent-amber);">--</div>
+            <div class="stat-mini-label">Avg km/h</div>
+        </div>
+    </div>
+
+    <!-- Layer Controls -->
+    <div class="layer-controls" id="layerControls">
+        <button class="layer-btn active" data-layer="cameras" id="layerCameras">📹 Cameras</button>
+        <button class="layer-btn active" data-layer="segments" id="layerSegments">🛣️ Segments</button>
+        <button class="layer-btn active" data-layer="heatmap" id="layerHeatmap">🔥 Heatmap</button>
+        <button class="layer-btn" data-layer="predictions" id="layerPredictions">🧠 Predictions</button>
+    </div>
+
+    <!-- Map -->
+    <div class="map-wrap" id="mapWrap">
+        <div id="map"></div>
+    </div>
+
+    <!-- Bottom Panel -->
+    <div class="bottom-panel" id="bottomPanel">
+        <div class="bottom-panel-header">
+            <div style="display:flex;align-items:center;gap:1rem;">
+                <h4 style="display:flex;align-items:center;gap:0.5rem;">
+                    <span class="live-dot"></span> Real-Time Feeds
+                </h4>
+                <div class="panel-tabs">
+                    <div class="panel-tab active" data-panel="cctv" id="panelTabCctv">📹 CCTV Feeds</div>
+                    <div class="panel-tab" data-panel="predictions" id="panelTabPred">🧠 Predictions</div>
+                    <div class="panel-tab" data-panel="segments" id="panelTabSeg">🛣️ Segments</div>
+                </div>
+            </div>
+            <div style="display:flex;gap:0.5rem;">
+                <button class="btn btn-outline btn-sm" id="btnRefreshTraffic">↻ Refresh</button>
+                <button class="btn btn-outline btn-sm" id="btnTogglePanel" title="Toggle panel">▾</button>
+            </div>
+        </div>
+        <div class="bottom-panel-body panel-section active" id="sectionCctv">
+            <!-- CCTV cards populated by JS -->
+        </div>
+        <div class="bottom-panel-body panel-section" id="sectionPredictions">
+            <!-- Prediction cards populated by JS -->
+        </div>
+        <div class="bottom-panel-body panel-section" id="sectionSegments">
+            <!-- Segment cards populated by JS -->
+        </div>
+    </div>
+
+    <!-- YOLO Detection Modal -->
+    <div class="modal-overlay" id="yoloModal">
+        <div class="modal yolo-modal">
+            <h3 id="yoloTitle">🤖 YOLOv8 Detection Results</h3>
+            <p style="font-size:0.8rem;color:var(--text-secondary);margin-bottom:1rem;" id="yoloSubtitle">
+                Real-time vehicle detection analysis
+            </p>
+            <div id="yoloContent"></div>
+            <button class="btn btn-outline btn-sm" style="margin-top:1.25rem;width:100%;" id="btnCloseYolo">Close</button>
+        </div>
+    </div>
+
+    <!-- Toast Container -->
+    <div class="toast-container" id="toastContainer"></div>
+
+    <script src="/js/traffic.js"></script>
+</body>
+</html>

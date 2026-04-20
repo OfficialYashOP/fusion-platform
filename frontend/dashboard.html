@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Intelligence Fusion Dashboard — FusionCore</title>
+    <meta name="description" content="Multi-Source Intelligence Fusion Dashboard with OSINT, HUMINT, and IMINT visualization on an interactive terrain map." />
+    <link rel="stylesheet" href="/css/styles.css" />
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <style>
+        .map-wrap { margin-top: 60px; height: calc(100vh - 60px); }
+        .map-wrap #map { height: 100%; width: 100%; }
+        /* Adjust map width when sidebar is open */
+        .map-wrap.sidebar-open { width: calc(100% - 380px); }
+        .filter-bar {
+            position: fixed; top: 68px; left: 12px; z-index: 600;
+            display: flex; gap: 0.4rem; flex-wrap: wrap;
+        }
+        .filter-btn {
+            padding: 0.35rem 0.85rem; border-radius: 999px;
+            font-size: 0.72rem; font-weight: 600; cursor: pointer;
+            border: 1px solid var(--border-glass); background: rgba(6,11,24,0.85);
+            color: var(--text-secondary); backdrop-filter: blur(12px);
+            transition: all 0.25s;
+        }
+        .filter-btn.active { border-color: var(--accent-cyan); color: var(--accent-cyan); background: rgba(0,229,255,0.1); }
+        .filter-btn:hover { border-color: var(--accent-cyan); }
+        /* Upload modal */
+        .upload-modal { position: relative; }
+        .upload-tabs { display: flex; gap: 0.5rem; margin-bottom: 1.25rem; }
+        .upload-tab {
+            padding: 0.4rem 1rem; border-radius: var(--radius-sm);
+            font-size: 0.8rem; font-weight: 600; cursor: pointer;
+            background: var(--bg-tertiary); color: var(--text-secondary);
+            border: 1px solid transparent; transition: all 0.25s;
+        }
+        .upload-tab.active { background: rgba(0,229,255,0.1); color: var(--accent-cyan); border-color: rgba(0,229,255,0.25); }
+        .upload-panel { display: none; }
+        .upload-panel.active { display: block; }
+        .file-input-hidden { display: none; }
+        .selected-file { font-size: 0.8rem; color: var(--accent-green); margin-top: 0.5rem; }
+        .upload-form-row { margin-bottom: 1rem; }
+        .upload-form-row label { display: block; font-size: 0.78rem; color: var(--text-secondary); margin-bottom: 0.3rem; }
+        .upload-form-row input[type="text"],
+        .upload-form-row input[type="number"] {
+            width: 100%; padding: 0.5rem 0.75rem; border-radius: var(--radius-sm);
+            background: var(--bg-tertiary); border: 1px solid var(--border-glass);
+            color: var(--text-primary); font-family: inherit; font-size: 0.85rem;
+            outline: none; transition: border-color 0.25s;
+        }
+        .upload-form-row input:focus { border-color: var(--accent-cyan); }
+        .coord-row { display: flex; gap: 0.75rem; }
+        .coord-row > div { flex: 1; }
+    </style>
+</head>
+<body>
+    <div class="bg-grid"></div>
+
+    <!-- Navbar -->
+    <nav class="navbar">
+        <a href="/" class="brand">
+            <div class="icon">⬡</div>
+            <span>FUSION<span style="color:var(--accent-cyan);">CORE</span></span>
+        </a>
+        <div class="nav-links">
+            <a href="/">Home</a>
+            <a href="/dashboard" class="active">Intelligence</a>
+            <a href="/traffic">Traffic</a>
+        </div>
+    </nav>
+
+    <!-- Floating Stats Bar -->
+    <div class="stats-bar" id="statsBar">
+        <div class="stat-mini">
+            <div class="stat-mini-val" id="statTotal" style="color:var(--accent-cyan);">--</div>
+            <div class="stat-mini-label">Total Intel</div>
+        </div>
+        <div class="stat-mini">
+            <div class="stat-mini-val" id="statOsint" style="color:var(--accent-blue);">--</div>
+            <div class="stat-mini-label">OSINT</div>
+        </div>
+        <div class="stat-mini">
+            <div class="stat-mini-val" id="statHumint" style="color:var(--accent-purple);">--</div>
+            <div class="stat-mini-label">HUMINT</div>
+        </div>
+        <div class="stat-mini">
+            <div class="stat-mini-val" id="statImint" style="color:var(--accent-cyan);">--</div>
+            <div class="stat-mini-label">IMINT</div>
+        </div>
+        <div class="stat-mini">
+            <div class="stat-mini-val" id="statCritical" style="color:var(--accent-red);">--</div>
+            <div class="stat-mini-label">Critical</div>
+        </div>
+    </div>
+
+    <!-- Filter Bar -->
+    <div class="filter-bar" id="filterBar">
+        <button class="filter-btn active" data-filter="ALL" id="filterAll">All</button>
+        <button class="filter-btn" data-filter="OSINT" id="filterOsint">OSINT</button>
+        <button class="filter-btn" data-filter="HUMINT" id="filterHumint">HUMINT</button>
+        <button class="filter-btn" data-filter="IMINT" id="filterImint">IMINT</button>
+        <button class="filter-btn" data-filter="CRITICAL" id="filterCritical" style="border-color:rgba(255,107,107,0.3);color:var(--accent-red);">⚠ Critical Only</button>
+    </div>
+
+    <!-- Map -->
+    <div class="map-wrap sidebar-open" id="mapWrap">
+        <div id="map"></div>
+    </div>
+
+    <!-- Sidebar Toggle -->
+    <button class="sidebar-toggle" id="sidebarToggle" title="Toggle sidebar">◂</button>
+
+    <!-- Sidebar — Intel Feed -->
+    <div class="sidebar" id="sidebar">
+        <div class="sidebar-header">
+            <div>
+                <h4 style="display:flex;align-items:center;gap:0.5rem;">
+                    <span class="live-dot"></span> Intel Feed
+                </h4>
+                <p style="font-size:0.72rem;color:var(--text-muted);margin-top:0.15rem;">Live intelligence stream</p>
+            </div>
+            <button class="btn btn-outline btn-sm" id="btnRefresh" title="Refresh data">↻ Refresh</button>
+        </div>
+        <div class="sidebar-body" id="feedContainer">
+            <!-- Feed items populated by JS -->
+        </div>
+    </div>
+
+    <!-- Upload FAB -->
+    <button class="fab" id="fabUpload" title="Upload Intelligence Data" style="right:400px;">＋</button>
+
+    <!-- Upload Modal -->
+    <div class="modal-overlay" id="uploadModal">
+        <div class="modal upload-modal">
+            <h3 style="display:flex;align-items:center;gap:0.5rem;">📤 Ingest Intelligence Data</h3>
+            <div class="upload-tabs">
+                <div class="upload-tab active" data-tab="json" id="tabJson">JSON</div>
+                <div class="upload-tab" data-tab="csv" id="tabCsv">CSV</div>
+                <div class="upload-tab" data-tab="image" id="tabImage">Image (IMINT)</div>
+            </div>
+
+            <!-- JSON Upload -->
+            <div class="upload-panel active" id="panelJson">
+                <div class="upload-zone" id="dropJson">
+                    <div class="upload-icon">📄</div>
+                    <div>Drop a <strong>.json</strong> file here or <strong>click</strong> to browse</div>
+                </div>
+                <input type="file" accept=".json" class="file-input-hidden" id="inputJson" />
+                <div class="selected-file" id="selectedJson"></div>
+                <button class="btn btn-primary btn-sm" style="margin-top:1rem;width:100%;" id="btnUploadJson">Upload JSON</button>
+            </div>
+
+            <!-- CSV Upload -->
+            <div class="upload-panel" id="panelCsv">
+                <div class="upload-zone" id="dropCsv">
+                    <div class="upload-icon">📊</div>
+                    <div>Drop a <strong>.csv</strong> file here or <strong>click</strong> to browse</div>
+                </div>
+                <input type="file" accept=".csv" class="file-input-hidden" id="inputCsv" />
+                <div class="selected-file" id="selectedCsv"></div>
+                <button class="btn btn-primary btn-sm" style="margin-top:1rem;width:100%;" id="btnUploadCsv">Upload CSV</button>
+            </div>
+
+            <!-- Image Upload -->
+            <div class="upload-panel" id="panelImage">
+                <div class="upload-zone" id="dropImage">
+                    <div class="upload-icon">🖼️</div>
+                    <div>Drop a <strong>JPG / PNG</strong> image or <strong>click</strong> to browse</div>
+                </div>
+                <input type="file" accept=".jpg,.jpeg,.png,.webp" class="file-input-hidden" id="inputImage" />
+                <div class="selected-file" id="selectedImage"></div>
+                <div class="upload-form-row" style="margin-top:1rem;">
+                    <label>Title</label>
+                    <input type="text" id="imgTitle" value="IMINT Upload" />
+                </div>
+                <div class="coord-row upload-form-row">
+                    <div>
+                        <label>Latitude</label>
+                        <input type="number" id="imgLat" value="28.6139" step="0.0001" />
+                    </div>
+                    <div>
+                        <label>Longitude</label>
+                        <input type="number" id="imgLng" value="77.2090" step="0.0001" />
+                    </div>
+                </div>
+                <button class="btn btn-primary btn-sm" style="width:100%;" id="btnUploadImage">Upload Image</button>
+            </div>
+
+            <button class="btn btn-outline btn-sm" style="margin-top:1.25rem;width:100%;" id="btnCloseModal">Cancel</button>
+        </div>
+    </div>
+
+    <!-- Toast Container -->
+    <div class="toast-container" id="toastContainer"></div>
+
+    <script src="/js/dashboard.js"></script>
+</body>
+</html>
